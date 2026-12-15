@@ -1,0 +1,6 @@
+type,bm25,dense,hybrid,rerank,n_queries
+contains a number,0.5563,0.5465,0.6049,0.6583,193
+long (6+ words),0.5129,0.4896,0.525,0.6004,59
+negation (without / no / free),0.4839,0.4562,0.5061,0.5458,86
+other (3-5 words),0.4917,0.5006,0.5425,0.5805,493
+short (1-2 words),0.439,0.4464,0.5054,0.5376,169
