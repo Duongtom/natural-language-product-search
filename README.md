@@ -73,44 +73,14 @@ python -m pytest tests        # metric unit tests
   p95 latency 10x slower on CPU. A real store would rerank fewer items, use a GPU, or
   cache popular queries.
 
----
+## How it works
 
-# Giải thích bằng tiếng Việt (đọc trước khi phỏng vấn)
+1. **BM25** scores products by overlapping query terms, weighting rare terms more (a refinement of TF-IDF). Strong on brand names and model numbers; weak when the shopper uses different words from the listing.
+2. **Dense retrieval** encodes queries and products with `all-MiniLM-L6-v2` into 384-dimensional vectors and ranks by cosine similarity (exact inner-product search in FAISS over normalised vectors). It matches meaning rather than exact words.
+3. **Hybrid retrieval** min-max normalises both score lists per query and combines them as `alpha * dense + (1 - alpha) * bm25`. Alpha was swept from 0.0 to 1.0 on the dev queries; 0.5 was best.
+4. **Reranking** uses a cross-encoder (`ms-marco-MiniLM-L-6-v2`) that reads the query and each product together and re-scores the top 50 hybrid results. It is more accurate than the bi-encoder but much slower, so it only sees a short list.
 
-## Bài toán
-Người mua gõ một câu tự nhiên, ví dụ "skateboard shoes for kids". Hệ thống phải xếp
-đúng sản phẩm lên đầu trong 58.216 sản phẩm. Dữ liệu ESCI có người thật chấm từng cặp
-(câu tìm kiếm, sản phẩm): **E**xact (đúng), **S**ubstitute (thay thế được),
-**C**omplement (đi kèm), **I**rrelevant (không liên quan). Nhờ vậy mình đo được chất
-lượng bằng con số, không phải cảm tính.
+## Metrics
 
-## 4 hệ thống, mỗi cái giải quyết một điểm yếu của cái trước
-1. **BM25:** đếm từ trùng giữa câu tìm và sản phẩm, từ hiếm được tính nặng hơn (giống
-   TF-IDF trong 9417). Giỏi với tên hãng, mã sản phẩm. Dở khi người mua dùng từ khác
-   ("ấm" và "giữ nhiệt").
-2. **Dense / embedding:** model MiniLM biến mỗi câu và mỗi sản phẩm thành một vector
-   384 chiều. Câu cùng nghĩa thì vector gần nhau, đo bằng **cosine similarity**. Tìm
-   kiếm = tìm vector gần nhất (giống k-NN trong 9417), dùng thư viện FAISS.
-3. **Hybrid:** đưa điểm BM25 và điểm embedding về khoảng 0-1 (min-max), rồi cộng có
-   trọng số: `alpha * dense + (1 - alpha) * bm25`. Alpha chọn trên tập **dev**
-   (thử 0.0 đến 1.0, tốt nhất 0.5).
-4. **Reranker (cross-encoder):** đọc **cả câu tìm và sản phẩm cùng lúc** rồi chấm điểm
-   liên quan. Chính xác hơn embedding nhưng chậm, nên chỉ chấm lại 50 kết quả đầu.
-
-## Cách đo
-- **NDCG@10:** 10 kết quả đầu có xếp sản phẩm tốt nhất lên trên không. Mỗi kết quả
-  được điểm theo nhãn (E=3, S=2, C=1, I=0), chia cho log2(vị trí + 1) nên vị trí càng
-  thấp càng ít giá trị, rồi chia cho điểm của thứ tự lý tưởng. 1.0 là hoàn hảo.
-- **Recall@50:** trong các sản phẩm Exact, bao nhiêu phần trăm lọt top 50. Quan trọng
-  vì reranker chỉ xếp lại top 50: sản phẩm không lọt vào thì reranker không cứu được.
-  Đó là lý do reranker không đổi Recall@50.
-- **Dev và test tách riêng:** chỉnh alpha trên 500 câu dev, chỉ chạy test một lần cuối.
-  Chỉnh trên test là data leakage.
-
-## Câu hỏi phỏng vấn có thể gặp
-- *Vì sao BM25 và dense bằng điểm nhau mà hybrid lại tốt hơn?* Vì chúng giỏi ở những
-  câu khác nhau (mỗi bên thắng gần một nửa số câu), cộng lại thì bù cho nhau.
-- *Vì sao không rerank cả 100 hay 1.000 kết quả?* Đánh đổi độ trễ: rerank 50 đã làm
-  p95 lên 1,2 giây trên CPU.
-- *Bước tiếp theo?* Dùng LLM tách bộ lọc (giá, màu, "không có...") vì đó là nhóm câu
-  sai nhiều nhất; deploy thành API bằng FastAPI.
+- **NDCG@10** rewards putting the most relevant products at the top: each result earns its graded gain (E = 3, S = 2, C = 1, I = 0) divided by log2(rank + 1), normalised by the best possible ordering.
+- **Recall@50** is the share of Exact products found in the top 50. It bounds what the reranker can achieve, which is why reranking leaves it unchanged.
